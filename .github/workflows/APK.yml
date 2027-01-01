@@ -1,0 +1,397 @@
+name: Crear APK Nexlab
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Preparar entorno Android
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Instalar Android SDK y build-tools
+        run: |
+          set -e
+          ANDROID_SDK_ROOT="$HOME/android-sdk"
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o cmdline-tools.zip
+          unzip -q cmdline-tools.zip -d "$ANDROID_SDK_ROOT/cmdline-tools"
+          mv "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
+            "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "PATH=$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/build-tools/34.0.0:$PATH" >> "$GITHUB_ENV"
+
+      - name: Crear proyecto Nexlab Android
+        run: |
+          set -e
+          rm -rf nexlab-android
+          mkdir -p nexlab-android/app/src/main/java/app/navegador
+          mkdir -p nexlab-android/app/src/main/res/values
+
+          cat > nexlab-android/settings.gradle <<'FIN'
+          rootProject.name = "Nexlab"
+          include(":app")
+          FIN
+
+          cat > nexlab-android/build.gradle <<'FIN'
+          buildscript {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+              dependencies {
+                  classpath "com.android.tools.build:gradle:8.2.2"
+                  classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.22"
+              }
+          }
+          allprojects {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          FIN
+
+          cat > nexlab-android/app/build.gradle <<'FIN'
+          plugins {
+              id "com.android.application"
+              id "org.jetbrains.kotlin.android"
+          }
+
+          android {
+              namespace "app.navegador"
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "app.navegador"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          dependencies {
+              implementation "androidx.core:core-ktx:1.12.0"
+              implementation "androidx.appcompat:appcompat:1.6.1"
+              implementation "com.google.android.material:material:1.11.0"
+          }
+          FIN
+
+          cat > nexlab-android/app/src/main/res/values/strings.xml <<'FIN'
+          <resources>
+              <string name="app_name">Nexlab</string>
+          </resources>
+          FIN
+
+          cat > nexlab-android/app/src/main/AndroidManifest.xml <<'FIN'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:label="@string/app_name"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@style/Theme.Material3.DayNight.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          FIN
+
+          cat > nexlab-android/app/src/main/java/app/navegador/MainActivity.kt <<'FIN'
+          package app.navegador
+
+          import android.graphics.Color
+          import android.net.Uri
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.view.View
+          import android.view.inputmethod.EditorInfo
+          import android.webkit.WebChromeClient
+          import android.webkit.WebSettings
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.FrameLayout
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import androidx.appcompat.app.AppCompatActivity
+
+          enum class SearchEngine(val label: String, val homeUrl: String) {
+              GOOGLE("Google", "https://www.google.com"),
+              DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com");
+
+              fun searchUrl(query: String): String {
+                  val encoded = Uri.encode(query)
+                  return when (this) {
+                      GOOGLE -> "https://www.google.com/search?q=$encoded"
+                      DUCKDUCKGO -> "https://duckduckgo.com/?q=$encoded"
+                  }
+              }
+          }
+
+          class MainActivity : AppCompatActivity() {
+              private lateinit var webView: WebView
+              private lateinit var addressBar: EditText
+              private lateinit var pickerOverlay: LinearLayout
+              private lateinit var modeButton: Button
+              private var engine = SearchEngine.GOOGLE
+              private var desktopMode = true
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.WHITE)
+                  }
+
+                  addressBar = EditText(this).apply {
+                      hint = "Buscar en Google o escribir URL"
+                      imeOptions = EditorInfo.IME_ACTION_GO
+                      setSingleLine(true)
+                      setPadding(24, 20, 24, 20)
+                  }
+
+                  val stage = FrameLayout(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          0,
+                          1f
+                      )
+                  }
+
+                  webView = WebView(this).apply {
+                      settings.javaScriptEnabled = true
+                      settings.domStorageEnabled = true
+                      webChromeClient = WebChromeClient()
+                      webViewClient = object : WebViewClient() {
+                          override fun onPageFinished(view: WebView?, url: String?) {
+                              if (!url.isNullOrBlank()) {
+                                  addressBar.setText(url)
+                              }
+                          }
+                      }
+                  }
+                  applyUserAgent()
+
+                  pickerOverlay = buildPickerOverlay()
+
+                  stage.addView(webView, FrameLayout.LayoutParams(
+                      FrameLayout.LayoutParams.MATCH_PARENT,
+                      FrameLayout.LayoutParams.MATCH_PARENT
+                  ))
+                  stage.addView(pickerOverlay, FrameLayout.LayoutParams(
+                      FrameLayout.LayoutParams.MATCH_PARENT,
+                      FrameLayout.LayoutParams.MATCH_PARENT
+                  ))
+
+                  val navBar = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      setPadding(12, 12, 12, 12)
+                  }
+
+                  val backBtn = Button(this).apply {
+                      text = "<"
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                      setOnClickListener { if (webView.canGoBack()) webView.goBack() }
+                  }
+                  val fwdBtn = Button(this).apply {
+                      text = ">"
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                      setOnClickListener { if (webView.canGoForward()) webView.goForward() }
+                  }
+                  val homeBtn = Button(this).apply {
+                      text = "Inicio"
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                      setOnClickListener {
+                          pickerOverlay.visibility = View.VISIBLE
+                          addressBar.setText("")
+                      }
+                  }
+                  val reloadBtn = Button(this).apply {
+                      text = "Recargar"
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                      setOnClickListener { webView.reload() }
+                  }
+                  modeButton = Button(this).apply {
+                      text = "PC"
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                      setOnClickListener {
+                          desktopMode = !desktopMode
+                          modeButton.text = if (desktopMode) "PC" else "Móvil"
+                          applyUserAgent()
+                          webView.reload()
+                      }
+                  }
+
+                  navBar.addView(backBtn)
+                  navBar.addView(fwdBtn)
+                  navBar.addView(homeBtn)
+                  navBar.addView(reloadBtn)
+                  navBar.addView(modeButton)
+
+                  addressBar.setOnEditorActionListener { _, actionId, _ ->
+                      if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                          openInput(addressBar.text.toString())
+                          true
+                      } else {
+                          false
+                      }
+                  }
+
+                  root.addView(addressBar)
+                  root.addView(stage)
+                  root.addView(navBar)
+                  setContentView(root)
+              }
+
+              private fun buildPickerOverlay(): LinearLayout {
+                  val container = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setBackgroundColor(Color.WHITE)
+                      setPadding(48, 48, 48, 48)
+                  }
+
+                  val logoRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                  }
+
+                  val letters = listOf(
+                      Triple("n", Color.rgb(59, 79, 232), -220f),
+                      Triple("e", Color.rgb(59, 79, 232), 240f),
+                      Triple("x", Color.rgb(59, 79, 232), -190f),
+                      Triple("l", Color.rgb(138, 63, 252), 210f),
+                      Triple("a", Color.rgb(138, 63, 252), -200f),
+                      Triple("b", Color.rgb(138, 63, 252), 230f)
+                  )
+
+                  letters.forEachIndexed { idx, (ch, col, startY) ->
+                      val tv = TextView(this).apply {
+                          text = ch
+                          textSize = 54f
+                          setTextColor(col)
+                          translationY = startY
+                          alpha = 0f
+                          animate()
+                              .translationY(0f)
+                              .alpha(1f)
+                              .setStartDelay((idx * 80).toLong())
+                              .setDuration(550)
+                              .start()
+                      }
+                      logoRow.addView(tv)
+                  }
+
+                  val prompt = TextView(this).apply {
+                      text = "¿Con cuál quieres empezar a buscar?"
+                      textSize = 18f
+                      gravity = Gravity.CENTER
+                      setPadding(0, 48, 0, 28)
+                  }
+
+                  val buttonsRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                  }
+
+                  val googleBtn = Button(this).apply {
+                      text = "Google"
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                          marginEnd = 16
+                      }
+                      setOnClickListener { selectEngine(SearchEngine.GOOGLE) }
+                  }
+
+                  val ddgBtn = Button(this).apply {
+                      text = "DuckDuckGo"
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                          marginStart = 16
+                      }
+                      setOnClickListener { selectEngine(SearchEngine.DUCKDUCKGO) }
+                  }
+
+                  buttonsRow.addView(googleBtn)
+                  buttonsRow.addView(ddgBtn)
+
+                  container.addView(logoRow)
+                  container.addView(prompt)
+                  container.addView(buttonsRow)
+                  return container
+              }
+
+              private fun selectEngine(selected: SearchEngine) {
+                  engine = selected
+                  addressBar.hint = "Buscar en ${engine.label} o escribir URL"
+                  pickerOverlay.visibility = View.GONE
+                  addressBar.setText(engine.homeUrl)
+                  webView.loadUrl(engine.homeUrl)
+              }
+
+              private fun openInput(raw: String) {
+                  val trimmed = raw.trim()
+                  if (trimmed.isEmpty()) return
+                  pickerOverlay.visibility = View.GONE
+                  val target = when {
+                      trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+                      trimmed.contains(".") && !trimmed.contains(" ") -> "https://$trimmed"
+                      else -> engine.searchUrl(trimmed)
+                  }
+                  webView.loadUrl(target)
+              }
+
+              private fun applyUserAgent() {
+                  val settings: WebSettings = webView.settings
+                  settings.userAgentString = if (desktopMode) {
+                      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                  } else {
+                      WebSettings.getDefaultUserAgent(this)
+                  }
+              }
+          }
+          FIN
+      - name: Compilar APK debug
+        run: |
+          set -e
+          cd nexlab-android
+          gradle assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk ../Nexlab.apk
+          cd ..
+          ls -lh Nexlab.apk
+      - name: Subir APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nexlab-APK
+          path: Nexlab.apk
+          if-no-files-found: error
