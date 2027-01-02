@@ -1,0 +1,676 @@
+name: Crear APK
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configurar JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configurar Android SDK y Command-line Tools
+        run: |
+          set -euo pipefail
+          SDK_ROOT="$HOME/android-sdk"
+          rm -rf "$SDK_ROOT"
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+
+          curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o cmdline-tools.zip
+          unzip -q cmdline-tools.zip -d "$SDK_ROOT/cmdline-tools"
+          mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null
+          set -o pipefail
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "PATH=$SDK_ROOT/platform-tools:$SDK_ROOT/build-tools/34.0.0:$PATH" >> "$GITHUB_ENV"
+
+      - name: Crear estructura base de Nexlab
+        run: |
+          set -euo pipefail
+          rm -rf nexlab-android
+          mkdir -p nexlab-android/app/src/main/java/app/navegador
+          mkdir -p nexlab-android/app/src/main/res/values
+          mkdir -p nexlab-android/app/src/main/res/drawable
+          mkdir -p nexlab-android/app/src/main/res/mipmap-hdpi
+          mkdir -p nexlab-android/app/src/main/res/mipmap-mdpi
+          mkdir -p nexlab-android/app/src/main/res/mipmap-xhdpi
+          mkdir -p nexlab-android/app/src/main/res/mipmap-xxhdpi
+          mkdir -p nexlab-android/app/src/main/res/mipmap-xxxhdpi
+
+          cat > nexlab-android/settings.gradle <<'FIN'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Nexlab"
+          include(":app")
+          FIN
+
+          cat > nexlab-android/build.gradle <<'FIN'
+          plugins {
+              id "com.android.application" version "8.2.2" apply false
+              id "org.jetbrains.kotlin.android" version "1.9.22" apply false
+          }
+          FIN
+
+          cat > nexlab-android/gradle.properties <<'FIN'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          FIN
+
+          cat > nexlab-android/app/build.gradle <<'FIN'
+          plugins {
+              id "com.android.application"
+              id "org.jetbrains.kotlin.android"
+          }
+
+          android {
+              namespace "app.navegador"
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "app.navegador"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          dependencies {
+              implementation "androidx.core:core-ktx:1.12.0"
+              implementation "androidx.appcompat:appcompat:1.6.1"
+              implementation "com.google.android.material:material:1.11.0"
+          }
+          FIN
+
+          cat > nexlab-android/app/src/main/res/values/strings.xml <<'FIN'
+          <resources>
+              <string name="app_name">Nexlab</string>
+          </resources>
+          FIN
+
+          cat > nexlab-android/app/src/main/res/drawable/bg_nexlab_screen.xml <<'FIN'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <gradient
+                  android:angle="135"
+                  android:startColor="#0B0F1A"
+                  android:centerColor="#12182B"
+                  android:endColor="#1B1233" />
+          </shape>
+          FIN
+
+          cat > nexlab-android/app/src/main/res/drawable/bg_nexlab_card.xml <<'FIN'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <solid android:color="#161E33" />
+              <corners android:radius="20dp" />
+              <stroke
+                  android:width="1dp"
+                  android:color="#2E3C63" />
+          </shape>
+          FIN
+
+          cat > nexlab-android/app/src/main/res/drawable/bg_btn_google.xml <<'FIN'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <gradient
+                  android:angle="0"
+                  android:startColor="#3B4FE8"
+                  android:endColor="#5B6CFF" />
+              <corners android:radius="16dp" />
+          </shape>
+          FIN
+
+          cat > nexlab-android/app/src/main/res/drawable/bg_btn_ddg.xml <<'FIN'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <gradient
+                  android:angle="0"
+                  android:startColor="#8A3FFC"
+                  android:endColor="#B24EFF" />
+              <corners android:radius="16dp" />
+          </shape>
+          FIN
+
+          cat > nexlab-android/app/src/main/res/drawable/bg_btn_site.xml <<'FIN'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <solid android:color="#1E2944" />
+              <corners android:radius="16dp" />
+              <stroke
+                  android:width="1dp"
+                  android:color="#495D91" />
+          </shape>
+          FIN
+
+          cat > nexlab-android/app/src/main/res/drawable/bg_url_bar.xml <<'FIN'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <solid android:color="#161E33" />
+              <corners android:radius="14dp" />
+              <stroke
+                  android:width="1dp"
+                  android:color="#2C3A5E" />
+          </shape>
+          FIN
+
+          cat > nexlab-android/app/src/main/AndroidManifest.xml <<'FIN'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:label="@string/app_name"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@style/Theme.Material3.DayNight.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          FIN
+
+          cat > nexlab-android/app/src/main/java/app/navegador/MainActivity.kt <<'FIN'
+          package app.navegador
+
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.net.Uri
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.view.View
+          import android.view.inputmethod.EditorInfo
+          import android.webkit.WebChromeClient
+          import android.webkit.WebSettings
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.FrameLayout
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.content.ContextCompat
+
+          enum class SearchEngine(val label: String, val homeUrl: String) {
+              GOOGLE("Google", "https://www.google.com"),
+              DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com");
+
+              fun searchUrl(query: String): String {
+                  val encoded = Uri.encode(query)
+                  return when (this) {
+                      GOOGLE -> "https://www.google.com/search?q=$encoded"
+                      DUCKDUCKGO -> "https://duckduckgo.com/?q=$encoded"
+                  }
+              }
+          }
+
+          enum class TechSite(val label: String, val subtitle: String, val url: String) {
+              GSMARENA("GSMArena", "Fichas, cámaras y baterías", "https://www.gsmarena.com"),
+              KIMOVIL("Kimovil", "Comparativas y precios", "https://www.kimovil.com"),
+              GEEKERWAN("GeekerWan", "Pruebas térmicas y SoC", "https://www.youtube.com/@Geekerwan")
+          }
+
+          class MainActivity : AppCompatActivity() {
+              private lateinit var webView: WebView
+              private lateinit var addressBar: EditText
+              private lateinit var enginePickerOverlay: LinearLayout
+              private lateinit var sitePickerOverlay: LinearLayout
+              private lateinit var siteSubtitleView: TextView
+              private lateinit var modeButton: Button
+              private var engine = SearchEngine.GOOGLE
+              private var desktopMode = true
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_nexlab_screen)
+                  }
+
+                  val topBar = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(24, 24, 24, 16)
+                  }
+
+                  addressBar = EditText(this).apply {
+                      hint = "Buscar en Google o escribir URL"
+                      setHintTextColor(Color.parseColor("#7D8BB0"))
+                      setTextColor(Color.WHITE)
+                      textSize = 14f
+                      imeOptions = EditorInfo.IME_ACTION_GO
+                      setSingleLine(true)
+                      background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_url_bar)
+                      setPadding(36, 26, 36, 26)
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                  }
+
+                  topBar.addView(addressBar)
+
+                  val stage = FrameLayout(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          0,
+                          1f
+                      )
+                  }
+
+                  webView = WebView(this).apply {
+                      settings.javaScriptEnabled = true
+                      settings.domStorageEnabled = true
+                      webChromeClient = WebChromeClient()
+                      webViewClient = object : WebViewClient() {
+                          override fun onPageFinished(view: WebView?, url: String?) {
+                              if (!url.isNullOrBlank()) {
+                                  addressBar.setText(url)
+                              }
+                          }
+                      }
+                  }
+                  applyUserAgent()
+
+                  enginePickerOverlay = buildEnginePickerOverlay()
+                  sitePickerOverlay = buildSitePickerOverlay()
+                  sitePickerOverlay.visibility = View.GONE
+
+                  stage.addView(webView, FrameLayout.LayoutParams(
+                      FrameLayout.LayoutParams.MATCH_PARENT,
+                      FrameLayout.LayoutParams.MATCH_PARENT
+                  ))
+                  stage.addView(sitePickerOverlay, FrameLayout.LayoutParams(
+                      FrameLayout.LayoutParams.MATCH_PARENT,
+                      FrameLayout.LayoutParams.MATCH_PARENT
+                  ))
+                  stage.addView(enginePickerOverlay, FrameLayout.LayoutParams(
+                      FrameLayout.LayoutParams.MATCH_PARENT,
+                      FrameLayout.LayoutParams.MATCH_PARENT
+                  ))
+
+                  val navBar = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      setBackgroundColor(Color.parseColor("#111728"))
+                      setPadding(16, 18, 16, 26)
+                  }
+
+                  fun makeNavBtn(textValue: String, action: () -> Unit): Button {
+                      return Button(this).apply {
+                          text = textValue
+                          textSize = 12f
+                          setTextColor(Color.WHITE)
+                          background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_btn_site)
+                          layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                              marginStart = 6
+                              marginEnd = 6
+                          }
+                          setOnClickListener { action() }
+                      }
+                  }
+
+                  modeButton = makeNavBtn("PC") {
+                      desktopMode = !desktopMode
+                      modeButton.text = if (desktopMode) "PC" else "Móvil"
+                      applyUserAgent()
+                      webView.reload()
+                  }
+
+                  navBar.addView(makeNavBtn("<") { if (webView.canGoBack()) webView.goBack() })
+                  navBar.addView(makeNavBtn(">") { if (webView.canGoForward()) webView.goForward() })
+                  navBar.addView(makeNavBtn("Inicio") {
+                      sitePickerOverlay.visibility = View.GONE
+                      enginePickerOverlay.visibility = View.VISIBLE
+                      animateEngineLogo()
+                      addressBar.setText("")
+                  })
+                  navBar.addView(makeNavBtn("Recargar") { webView.reload() })
+                  navBar.addView(modeButton)
+
+                  addressBar.setOnEditorActionListener { _, actionId, _ ->
+                      if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                          openInput(addressBar.text.toString())
+                          true
+                      } else {
+                          false
+                      }
+                  }
+
+                  root.addView(topBar)
+                  root.addView(stage)
+                  root.addView(navBar)
+                  setContentView(root)
+                  animateEngineLogo()
+              }
+
+              private val logoLetters = mutableListOf<TextView>()
+
+              private fun animateEngineLogo() {
+                  logoLetters.forEachIndexed { idx, tv ->
+                      tv.clearAnimation()
+                      tv.translationY = if (idx % 2 == 0) -240f else 240f
+                      tv.scaleX = 0.65f
+                      tv.scaleY = 0.65f
+                      tv.alpha = 0f
+                      tv.animate()
+                          .translationY(0f)
+                          .scaleX(1f)
+                          .scaleY(1f)
+                          .alpha(1f)
+                          .setStartDelay((idx * 75).toLong())
+                          .setDuration(520)
+                          .start()
+                  }
+              }
+
+              private fun buildEnginePickerOverlay(): LinearLayout {
+                  logoLetters.clear()
+
+                  val container = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_nexlab_screen)
+                      setPadding(44, 36, 44, 36)
+                  }
+
+                  val badge = TextView(this).apply {
+                      text = "APPLE SUPREMACY · NEXLAB"
+                      textSize = 11f
+                      letterSpacing = 0.14f
+                      setTextColor(Color.parseColor("#9FB0FF"))
+                      gravity = Gravity.CENTER
+                      setPadding(0, 0, 0, 18)
+                  }
+
+                  val logoRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                      setPadding(0, 8, 0, 26)
+                  }
+
+                  val letters = listOf(
+                      "n" to "#4F6BFF",
+                      "e" to "#5C76FF",
+                      "x" to "#6D82FF",
+                      "l" to "#8A5CFF",
+                      "a" to "#9F52FF",
+                      "b" to "#B74BFF"
+                  )
+
+                  letters.forEach { (ch, hex) ->
+                      val tv = TextView(this).apply {
+                          text = ch
+                          textSize = 58f
+                          typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                          setTextColor(Color.parseColor(hex))
+                          setPadding(2, 0, 2, 0)
+                      }
+                      logoLetters.add(tv)
+                      logoRow.addView(tv)
+                  }
+
+                  val card = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_nexlab_card)
+                      setPadding(36, 36, 36, 36)
+                  }
+
+                  val title = TextView(this).apply {
+                      text = "Elige tu motor de inicio"
+                      textSize = 20f
+                      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                  }
+
+                  val subtitle = TextView(this).apply {
+                      text = "Primero elegirás el motor y luego a qué fuente tech entrar."
+                      textSize = 13f
+                      setTextColor(Color.parseColor("#9AA7C9"))
+                      gravity = Gravity.CENTER
+                      setPadding(0, 10, 0, 28)
+                  }
+
+                  val googleBtn = Button(this).apply {
+                      text = "Continuar con Google"
+                      textSize = 15f
+                      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                      setTextColor(Color.WHITE)
+                      background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_btn_google)
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { bottomMargin = 16 }
+                      setOnClickListener { chooseEngine(SearchEngine.GOOGLE) }
+                  }
+
+                  val ddgBtn = Button(this).apply {
+                      text = "Continuar con DuckDuckGo"
+                      textSize = 15f
+                      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                      setTextColor(Color.WHITE)
+                      background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_btn_ddg)
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      )
+                      setOnClickListener { chooseEngine(SearchEngine.DUCKDUCKGO) }
+                  }
+
+                  card.addView(title)
+                  card.addView(subtitle)
+                  card.addView(googleBtn)
+                  card.addView(ddgBtn)
+
+                  container.addView(badge)
+                  container.addView(logoRow)
+                  container.addView(card)
+                  return container
+              }
+
+              private fun buildSitePickerOverlay(): LinearLayout {
+                  val container = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_nexlab_screen)
+                      setPadding(44, 36, 44, 36)
+                  }
+
+                  val card = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_nexlab_card)
+                      setPadding(36, 36, 36, 36)
+                  }
+
+                  val title = TextView(this).apply {
+                      text = "¿A qué página quieres entrar?"
+                      textSize = 20f
+                      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                  }
+
+                  siteSubtitleView = TextView(this).apply {
+                      text = "Motor activo: Google · O abre el buscador directo"
+                      textSize = 13f
+                      setTextColor(Color.parseColor("#9AA7C9"))
+                      gravity = Gravity.CENTER
+                      setPadding(0, 10, 0, 26)
+                  }
+
+                  fun addSiteButton(site: TechSite) {
+                      val btn = Button(this).apply {
+                          text = "${site.label}  ·  ${site.subtitle}"
+                          textSize = 14f
+                          setTextColor(Color.WHITE)
+                          gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                          background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_btn_site)
+                          setPadding(32, 30, 32, 30)
+                          layoutParams = LinearLayout.LayoutParams(
+                              LinearLayout.LayoutParams.MATCH_PARENT,
+                              LinearLayout.LayoutParams.WRAP_CONTENT
+                          ).apply { bottomMargin = 14 }
+                          setOnClickListener { openTechSite(site) }
+                      }
+                      card.addView(btn)
+                  }
+
+                  addSiteButton(TechSite.GSMARENA)
+                  addSiteButton(TechSite.KIMOVIL)
+                  addSiteButton(TechSite.GEEKERWAN)
+
+                  val searchDirectBtn = Button(this).apply {
+                      text = "Ir al buscador directo"
+                      textSize = 15f
+                      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                      setTextColor(Color.WHITE)
+                      background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_btn_google)
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = 8; bottomMargin = 12 }
+                      setOnClickListener { openEngineHome() }
+                  }
+
+                  val backBtn = Button(this).apply {
+                      text = "Cambiar motor (Google / DuckDuckGo)"
+                      textSize = 13f
+                      setTextColor(Color.parseColor("#B6C4E8"))
+                      background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_btn_site)
+                      setOnClickListener {
+                          sitePickerOverlay.visibility = View.GONE
+                          enginePickerOverlay.visibility = View.VISIBLE
+                          animateEngineLogo()
+                      }
+                  }
+
+                  card.addView(searchDirectBtn)
+                  card.addView(backBtn)
+                  container.addView(card)
+                  return container
+              }
+
+              private fun chooseEngine(selected: SearchEngine) {
+                  engine = selected
+                  addressBar.hint = "Buscar en ${engine.label} o escribir URL"
+                  siteSubtitleView.text = "Motor activo: ${engine.label} · Elige una fuente o el buscador"
+                  enginePickerOverlay.visibility = View.GONE
+                  sitePickerOverlay.visibility = View.VISIBLE
+                  sitePickerOverlay.alpha = 0f
+                  sitePickerOverlay.animate().alpha(1f).setDuration(220).start()
+              }
+
+              private fun openTechSite(site: TechSite) {
+                  enginePickerOverlay.visibility = View.GONE
+                  sitePickerOverlay.visibility = View.GONE
+                  addressBar.setText(site.url)
+                  webView.loadUrl(site.url)
+              }
+
+              private fun openEngineHome() {
+                  enginePickerOverlay.visibility = View.GONE
+                  sitePickerOverlay.visibility = View.GONE
+                  addressBar.setText(engine.homeUrl)
+                  webView.loadUrl(engine.homeUrl)
+              }
+
+              private fun openInput(raw: String) {
+                  val trimmed = raw.trim()
+                  if (trimmed.isEmpty()) return
+                  enginePickerOverlay.visibility = View.GONE
+                  sitePickerOverlay.visibility = View.GONE
+                  val target = when {
+                      trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+                      trimmed.contains(".") && !trimmed.contains(" ") -> "https://$trimmed"
+                      else -> engine.searchUrl(trimmed)
+                  }
+                  webView.loadUrl(target)
+              }
+
+              private fun applyUserAgent() {
+                  val settings: WebSettings = webView.settings
+                  settings.userAgentString = if (desktopMode) {
+                      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                  } else {
+                      WebSettings.getDefaultUserAgent(this)
+                  }
+              }
+          }
+          FIN
+
+      - name: Agregar el logo
+        run: |
+          set -euo pipefail
+          ICON_B64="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"
+          for dir in mipmap-hdpi mipmap-mdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            printf '%s' "$ICON_B64" | base64 --decode > "nexlab-android/app/src/main/res/$dir/ic_launcher.png"
+          done
+
+      - name: Generar Gradle Wrapper y compilar APK
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://services.gradle.org/distributions/gradle-8.7-bin.zip" -o gradle.zip
+          unzip -q gradle.zip -d /tmp/gradle
+          GRADLE_BIN="/tmp/gradle/gradle-8.7/bin/gradle"
+
+          cd nexlab-android
+          "$GRADLE_BIN" wrapper --gradle-version 8.7 --distribution-type bin --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk ../Nexlab.apk
+          cd ..
+          ls -lh Nexlab.apk
+
+      - name: Subir APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nexlab-APK
+          path: Nexlab.apk
+          if-no-files-found: error
